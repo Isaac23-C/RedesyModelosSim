@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Restaurante — Simulador de Fila (JS)</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="hdr">
+      <div class="wrap">
+        <h1>Restaurante — Simulador de Fila</h1>
+        <p>Vista superior con tres cajas (configurable), fila única y clientes animados.</p>
+      </div>
+    </header>
+
+    <main class="page">
+      <section class="controls card">
+        <h2>Parámetros</h2>
+        <div class="grid">
+          <label>Tiempo de servicio (min)
+            <input id="in-service" type="number" step="0.05" min="0.05" value="0.5" />
+          </label>
+          <label>Cajeras (S)
+            <input id="in-servers" type="number" step="1" min="1" value="3" />
+          </label>
+          <label>Semilla RNG
+            <input id="in-seed" type="text" value="12345" />
+          </label>
+          <label>Escala tiempo (seg reales por 1 min sim)
+            <input id="in-speed" type="number" step="0.1" min="0.1" value="1.0" />
+          </label>
+          <label>Visibles máx. en fila
+            <input id="in-maxvis" type="number" step="1" min="3" value="10" />
+          </label>
+        </div>
+        <div class="btns">
+          <button id="btn-start" class="primary">Iniciar</button>
+          <button id="btn-pause">Pausar</button>
+          <button id="btn-reset">Reiniciar</button>
+          <button id="btn-download" style="display:none">Descargar CSV</button>
+        </div>
+        <p class="hint">Consejo: El tiempo de servicio se puede ajustar en vivo con −/+ en pantalla.</p>
+      </section>
+
+      <section class="viz card" id="viz-card">
+        <canvas id="canvas" width="1200" height="640"></canvas>
+        <div class="overlay">
+          <div class="hud">
+            <span>t_sim: <b id="m-tsim">0.0</b> min</span>
+            <span>En fila (vis/real): <b id="m-qvis">0</b>/<b id="m-q">0</b></span>
+            <span>Atendidos: <b id="m-done">0</b></span>
+            <span>E[Wq]: <b id="m-wq">0.00</b> min</span>
+            <span>E[Ws]: <b id="m-ws">0.00</b> min</span>
+          </div>
+          <div class="svc-input">
+            <button id="svc-minus">−</button>
+            <div class="field">
+              <label>Atención (min)</label>
+              <div id="svc-val">0.50</div>
+            </div>
+            <button id="svc-plus">+</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      // ===== RNG con semilla (sfc32) =====
+      function makePRNG(seedStr) {
+        function xfnv1a(str){let h=2166136261>>>0;for(let i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}return function(){h+=h<<13;h^=h>>>7;h+=h<<3;h^=h>>>17;h+=h<<5;return h>>>0;};}
+        const mash=xfnv1a(String(seedStr));const a=mash(),b=mash(),c=mash(),d=mash();
+        function sfc32(a,b,c,d){return function(){a>>>=0;b>>>=0;c>>>=0;d>>>=0;let t=(a+b)|0;a=b^(b>>>9);b=(c+(c<<3))|0;c=(c<<21)|(c>>>11);d=(d+1)|0;t=(t+d)|0;c=(c+t)|0;return (t>>>0)/4294967296;};}
+        const rng=sfc32(a,b,c,d);for(let i=0;i<15;i++) rng();return rng;
+      }
+      const expInter = (rng, lam) => { let u=rng(); if(u===0)u=1e-12; return -Math.log(1-u)/lam; };
+
+      // ===== Motor de simulación (minutos) =====
+      class RestoEngine {
+        constructor(cfg){ this.reset(cfg); }
+        reset(cfg){
+          this.cfg = Object.assign({ service:0.5, servers:3, seed:'12345', secPerMin:1, maxVisible:10 }, cfg||{});
+          this.rng = makePRNG(this.cfg.seed);
+          this.t=0; this.nextArr=0; this.msgId=0;
+          this.F = Array(this.cfg.servers).fill(0);
+          this.qLen=0; this.done=0; this.sumWq=0; this.sumWs=0;
+          this.sumService=Array(this.cfg.servers).fill(0); this.sumIdle=Array(this.cfg.servers).fill(0);
+          this.evArr=[]; this.evStart=[]; this.evDone=[];
+          // bitácora de clientes (para exportar a Excel/CSV)
+          this.log=[];
+        }
+        prefillServers(){
+          // Llena inicialmente las S cajas con clientes (A_i = 0)
+          for(let i=0;i<this.cfg.servers;i++){ this._arrivalAt(0); }
+        }
+        stepTo(tTarget){
+          // Llegadas aleatorias internas: tasa cambia discretamente cada 60s sim
+          while(this.nextArr <= tTarget){ const t=this.nextArr; this._arrivalAt(t); const lam = this._currentLambda(t); this.nextArr += expInter(this.rng, lam); }
+          this.t=tTarget; return this._drainUpTo(tTarget);
+        }
+        _currentLambda(t){
+          // Define un λ(t) interno, aleatorio pero suave: valor entre [2,6] clientes/min que cambia cada 60 min sim.
+          const bucket = Math.floor(t/60);
+          // PRNG determinista por bucket
+          const r = makePRNG(this.cfg.seed + ':' + bucket);
+          return 2 + r()*4; // [2,6]
+        }
+        _arrivalAt(t){
+          // j* = argmin F_j
+          let jStar=0, Fmin=this.F[0]; for(let j=1;j<this.cfg.servers;j++){ if(this.F[j] < Fmin){ Fmin=this.F[j]; jStar=j; } }
+          const Fprev=this.F[jStar]; const s = Math.max(t, Fprev); const st=this.cfg.service; const c = s + st;
+          const wq = s - t; const ws = c - t; const needsWait = s > t + 1e-12;
+          this.F[jStar]=c; this.sumService[jStar]+=st; this.sumIdle[jStar]+=Math.max(0, s-Fprev); this.sumWq+=wq; this.sumWs+=ws;
+          if(needsWait) this.qLen++;
+          const id=++this.msgId;
+          // registrar en bitácora (min)
+          this.log.push({id, Ai:t, server:jStar+1, Si:s, STi:st, Ci:c, Wqi:wq, Wsi:ws, Idle_i:Math.max(0, s-Fprev)});
+          this.evArr.push({type:'arrival',t,id});
+          this.evStart.push({type:'start',t:s,id,server:jStar, st, fromQ: needsWait});
+          this.evDone.push({type:'done',t:c,id,server:jStar});
+        }
+        _drainUpTo(T){
+          const out=[]; const drain=(list)=>{ list.sort((a,b)=>a.t-b.t); while(list.length && list[0].t <= T+1e-12){ out.push(list.shift()); } };
+          let arrivalsInWindow=0;
+          // arrivals increment visual backlog
+          this.evArr.sort((a,b)=>a.t-b.t);
+          while(this.evArr.length && this.evArr[0].t <= T+1e-12){ out.push(this.evArr.shift()); arrivalsInWindow++; }
+          // Procesar primero 'done' y luego 'start' en el mismo instante para evitar solapado visual
+          // Count completions and emit them
+          this.evDone.sort((a,b)=>a.t-b.t);
+          while(this.evDone.length && this.evDone[0].t <= T+1e-12){ const ev=this.evDone.shift(); out.push(ev); }
+          // al iniciar servicio, baja cola real si venía de esperar
+          this.evStart.sort((a,b)=>a.t-b.t);
+          while(this.evStart.length && this.evStart[0].t <= T+1e-12){ const ev=this.evStart.shift(); if(ev.fromQ) this.qLen=Math.max(0,this.qLen-1); out.push(ev); }
+          return out;
+        }
+        snapshot(){ const T=Math.max(this.t,1e-9); return {
+          t:this.t, q:this.qLen, done:this.msgId, E_Wq:(this.msgId? this.sumWq/this.msgId:0), E_Ws:(this.msgId? this.sumWs/this.msgId:0),
+          util:this.sumService.map(x=>x/T), idle:this.sumIdle.map(x=>x/T), servers:this.cfg.servers, service:this.cfg.service
+        };}
+
+        // Genera contenido CSV (abrible con Excel)
+        toCSV(){
+          const esc = (v)=> String(v).replace(/"/g,'""');
+          const meta = [
+            'Simulador Restaurante — Export',
+            `Semilla,${esc(this.cfg.seed)}`,
+            `Cajeras (S),${this.cfg.servers}`,
+            `Servicio fijo (min),${this.cfg.service}`,
+            `Escala (seg por 1 min sim),${this.cfg.secPerMin}`,
+            `t_sim (min),${this.t.toFixed(3)}`,
+            `Clientes generados,${this.log.length}`,
+            ''
+          ].join('\n');
+          const header = 'id,Ai(min),Caja,Si(min),STi(min),Ci(min),Wq_i(min),Ws_i(min),Idle_i(min)';
+          const rows = this.log.map(r=>[
+            r.id,
+            r.Ai.toFixed(6),
+            r.server,
+            r.Si.toFixed(6),
+            r.STi.toFixed(6),
+            r.Ci.toFixed(6),
+            r.Wqi.toFixed(6),
+            r.Wsi.toFixed(6),
+            r.Idle_i.toFixed(6)
+          ].join(','));
+          return meta + '\n' + header + '\n' + rows.join('\n');
+        }
+      }
+
+      // ===== Visual (Canvas) =====
+      const W=1200,H=640; const wood='#3d2b1f', wall='#ede2d4', ink='#222', cyan='#18a999', amber='#ffb703', red='#ef476f';
+      function lerp(a,b,t){ return a+(b-a)*t; }
+      function dist(a,b){ return Math.hypot(a.x-b.x, a.y-b.y); }
+
+      class Visual {
+        constructor(canvas, maxVisible){ this.c=canvas; this.ctx=canvas.getContext('2d'); this.maxVisible=maxVisible; this.actors=[]; this.extra=0; this.serviceDur=[]; this.serviceStart=[]; this.layout={}; this.serverActive=new Map(); this.setServers(3); }
+        setServers(S){ const gap=W/(S+1); this.layout.cashiers=Array.from({length:S},(_,i)=>({x:gap*(i+1)-60, y:120, w:120, h:40})); this.layout.queueY=250; this.layout.entry={x:60,y:H-60}; this.layout.exit={x:W-60,y:H-60}; }
+        process(evts, snap){ if(snap.servers !== this.layout.cashiers.length) this.setServers(snap.servers);
+          for(const ev of evts){ if(ev.type==='arrival') this._onArrival(); else if(ev.type==='start') this._onStart(ev); else if(ev.type==='done') this._onDone(ev); }
+        }
+        _onArrival(){ const qVis=this.actors.filter(a=>a.state==='queue').length; if(qVis < this.maxVisible){ const a={id:Date.now()+Math.random(),state:'move',x:this.layout.entry.x,y:this.layout.entry.y,tx:null,ty:null,t:0,d:0.3,server:null}; this.actors.push(a); this._retargetQueue(); } else { this.extra++; } }
+        _onStart(ev){
+          // Tomar al primer candidato de la fila, ya sea en estado 'queue' o
+          // aún moviéndose hacia su lugar ('move'). Esto permite que múltiples
+          // inicios simultáneos consuman correctamente la cola visible.
+          const pool = this.actors
+            .filter(a => (a.server==null) && (a.state==='queue' || a.state==='move'))
+            .sort((a,b)=>{
+              const ax = (a.tx!=null ? a.tx : a.x);
+              const bx = (b.tx!=null ? b.tx : b.x);
+              return ax - bx; // el más adelantado (menor x) primero
+            });
+          if(pool.length){
+            const a = pool[0];
+            // Mover instantáneamente a la caja
+            a.server = ev.server; a.sessionId = ev.id;
+            const slot = this._serverPoint(ev.server);
+            a.x = slot.x; a.y = slot.y; a.tx = null; a.ty = null; a.t = 0; a.d = 0; a.state = 'service';
+            this.serverActive.set(ev.server, ev.id);
+            this.serviceDur[ev.server] = ev.st;
+            this.serviceStart[ev.server] = ev.t;
+            // Si había excedente agregado (no visible), compénsalo creando uno
+            // nuevo que entre desde la entrada para mantener la sensación de flujo
+            if(this.extra>0){
+              this.extra--;
+              const na={id:Math.random(),state:'move',x:this.layout.entry.x,y:this.layout.entry.y,tx:null,ty:null,t:0,d:0.3,server:null};
+              this.actors.push(na);
+            }
+            this._retargetQueue();
+          } else {
+            // No había nadie visible en la fila: materializa uno directamente en caja
+            const slot=this._serverPoint(ev.server);
+            const a={id:ev.id,state:'service',server:ev.server, sessionId:ev.id, x:slot.x, y:slot.y, tx:null, ty:null, t:0, d:0};
+            this.actors.push(a);
+            this.serverActive.set(ev.server, ev.id);
+            this.serviceDur[ev.server]=ev.st;
+            this.serviceStart[ev.server]=ev.t;
+            if(this.extra>0) this.extra--; // compensar excedente
+          }
+        }
+        _onDone(ev){
+          const idx=this.actors.findIndex(x=>x.server===ev.server && x.state==='service' && x.sessionId===ev.id);
+          if(idx>=0){
+            const a=this.actors[idx];
+            a.state='leave'; a.t=0; const target=this.layout.exit; a.tx=target.x; a.ty=target.y; a.d=Math.max(0.25, dist({x:a.x,y:a.y},target)/600);
+          }
+          this.serverActive.delete(ev.server);
+          this.serviceStart[ev.server]=undefined;
+          this.serviceDur[ev.server]=undefined;
+        }
+        _serverPoint(j){ const r=this.layout.cashiers[j]; return {x:r.x+18,y:r.y+r.h/2}; }
+        _retargetQueue(){ const q=this.actors.filter(a=>['queue','move'].includes(a.state) && a.server==null); const n=Math.min(this.maxVisible,q.length); for(let i=0;i<q.length;i++){ const a=q[i]; const x=80 + i*Math.max(40,(W-160)/Math.max(1,this.maxVisible-1)); a.tx=Math.min(x, W-120); a.ty=this.layout.queueY; a.t=0; a.d=0.25; a.state='move'; }
+        }
+        update(dt){ for(const a of [...this.actors]){ if(['move','leave'].includes(a.state) && a.tx!=null){ a.t += dt; const p=Math.min(1, a.t/Math.max(1e-3,a.d)); a.x=lerp(a.x,a.tx,p); a.y=lerp(a.y,a.ty,p); if(p>=1){ if(a.state==='move' && a.server==null) a.state='queue'; else if(a.state==='move' && a.server!=null) a.state='service'; else if(a.state==='leave'){ this.actors=this.actors.filter(z=>z!==a); } } } }
+        }
+        drawHUD(snap){ const ctx=this.ctx; ctx.fillStyle=wall; ctx.fillRect(0,0,W,H); // floor
+          // counters
+          for(let i=0;i<this.layout.cashiers.length;i++){ const r=this.layout.cashiers[i]; ctx.fillStyle='#ffe8d6'; ctx.fillRect(r.x,r.y,r.w,r.h); ctx.strokeStyle=ink; ctx.strokeRect(r.x,r.y,r.w,r.h); ctx.fillStyle=ink; ctx.font='14px sans-serif'; ctx.fillText('Caja '+(i+1), r.x+r.w/2-24, r.y-8);
+            // progress base
+            const pbar={x:r.x, y:r.y+r.h+6, w:r.w, h:6}; ctx.fillStyle='#ddd'; ctx.fillRect(pbar.x,pbar.y,pbar.w,pbar.h);
+          }
+          // queue lane
+          ctx.strokeStyle='#bbb'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(80,this.layout.queueY); ctx.lineTo(W-80,this.layout.queueY); ctx.stroke();
+          // entry/exit labels
+          ctx.fillStyle=cyan; ctx.beginPath(); ctx.arc(this.layout.entry.x,this.layout.entry.y,6,0,Math.PI*2); ctx.fill(); ctx.fillStyle=ink; ctx.fillText('Entrada', this.layout.entry.x-30, this.layout.entry.y+20);
+          ctx.fillStyle=red; ctx.beginPath(); ctx.arc(this.layout.exit.x,this.layout.exit.y,6,0,Math.PI*2); ctx.fill(); ctx.fillStyle=ink; ctx.fillText('Salida', this.layout.exit.x-20, this.layout.exit.y+20);
+        }
+        drawActors(inService, snap){ const ctx=this.ctx; // queue & movers
+          for(const a of this.actors){ if(['queue','move'].includes(a.state) && a.server==null){ this._drawPerson(a.x,a.y,'#0f766e','#99f6e4'); } }
+          if(this.extra>0){ ctx.fillStyle=ink; ctx.fillText('+'+this.extra+' esperando', W-160, this.layout.queueY-8); }
+          // service persons & progress
+          for(let j=0;j<this.layout.cashiers.length;j++){ const r=this.layout.cashiers[j]; const actor=this.actors.find(a=>a.server===j && a.state==='service'); if(actor){ this._drawPerson(actor.x,actor.y,'#1d4ed8','#bfdbfe'); }
+            // progress bar (desde inicio registrado)
+            const dur = this.serviceDur[j] || snap.service;
+            const st = this.serviceStart[j] ?? (snap.t - 0); // fallback
+            const prog = Math.max(0, Math.min(1, (snap.t - st) / Math.max(1e-3, dur)));
+            const pbar={x:r.x, y:r.y+r.h+6, w:r.w, h:6}; ctx.fillStyle='#cbd5e1'; ctx.fillRect(pbar.x,pbar.y,pbar.w,pbar.h); ctx.fillStyle=cyan; ctx.fillRect(pbar.x,pbar.y, Math.max(0, Math.min(pbar.w, pbar.w*prog)), pbar.h);
+          }
+          // update visible count in HUD
+          const visCount = this.actors.filter(a=> (a.state==='queue' || (a.state==='move' && a.server==null))).length;
+          document.getElementById('m-qvis').textContent = String(visCount);
+        }
+        _drawPerson(x,y,body,head){ const ctx=this.ctx; // estilo distinto tipo avatar
+          // cuerpo
+          ctx.fillStyle=body; ctx.beginPath(); ctx.ellipse(x,y,10,12,0,0,Math.PI*2); ctx.fill();
+          // cabeza
+          ctx.fillStyle=head; ctx.beginPath(); ctx.arc(x,y-14,6,0,Math.PI*2); ctx.fill();
+          // sombra
+          ctx.fillStyle='rgba(0,0,0,0.08)'; ctx.beginPath(); ctx.ellipse(x+4,y+14,12,4,0,0,Math.PI*2); ctx.fill();
+        }
+      }
+
+      // ===== App wiring =====
+      const el=id=>document.getElementById(id);
+      const canvas = el('canvas'); const vizCard = el('viz-card');
+      let eng=null, vis=null, playing=false, last=performance.now();
+
+      function readCfg(){ return { service: parseFloat(el('in-service').value||'0.5'), servers: parseInt(el('in-servers').value||'3',10), seed: el('in-seed').value||'12345', secPerMin: parseFloat(el('in-speed').value||'1'), maxVisible: parseInt(el('in-maxvis').value||'10',10) }; }
+      function start(){ const cfg=readCfg(); eng=new RestoEngine(cfg); eng.prefillServers(); vis=new Visual(canvas,cfg.maxVisible); vis.setServers(cfg.servers); el('svc-val').textContent=cfg.service.toFixed(2); playing=true; last=performance.now(); scrollToViz(); }
+      function downloadCSV(name, csv){ const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=name; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url); }
+      function pause(){ playing=false; if(eng){ // mostrar botón de descarga cuando hay algo que exportar
+          el('btn-download').style.display='inline-block'; }
+      }
+      function reset(){ const cfg=readCfg(); if(eng) eng.reset(cfg); if(vis) { vis.setServers(cfg.servers); vis.actors=[]; vis.extra=0; } el('svc-val').textContent=cfg.service.toFixed(2); playing=false; el('btn-download').style.display='none'; }
+      function scrollToViz(){ vizCard.scrollIntoView({behavior:'smooth',block:'start'}); }
+
+      el('btn-start').onclick=()=>{ start(); el('btn-download').style.display='none'; };
+      el('btn-pause').onclick=pause; el('btn-reset').onclick=reset;
+      el('btn-download').onclick=()=>{ if(!eng) return; const csv=eng.toCSV(); const fname=`resto_export_S${eng.cfg.servers}_seed${eng.cfg.seed}.csv`; downloadCSV(fname,csv); };
+      el('svc-minus').onclick=()=>{ if(!eng) return; eng.cfg.service=Math.max(0.05, +(eng.cfg.service-0.05).toFixed(2)); el('svc-val').textContent=eng.cfg.service.toFixed(2); };
+      el('svc-plus').onclick =()=>{ if(!eng) return; eng.cfg.service=Math.min(30.0, +(eng.cfg.service+0.05).toFixed(2)); el('svc-val').textContent=eng.cfg.service.toFixed(2); };
+
+      function frame(){ const now=performance.now(); const dt=(now-last)/1000; last=now; if(eng && vis){ if(playing){ const dtSim = dt / Math.max(1e-6, eng.cfg.secPerMin); const events=eng.stepTo(eng.t + dtSim); vis.process(events, eng.snapshot()); }
+          vis.update(dt); const snap = eng? eng.snapshot(): {t:0,q:0,done:0,E_Wq:0,E_Ws:0,util:[],servers: readCfg().servers, service: readCfg().service}; vis.drawHUD(snap); const inService=[]; if(eng){ for(let j=0;j<eng.cfg.servers;j++){ const rem=Math.max(0, eng.F[j]-eng.t); const dur= vis.serviceDur[j] || eng.cfg.service; const prog= 1 - Math.min(1, rem/Math.max(1e-3,dur)); inService.push([j,prog]); } } vis.drawActors(inService, snap); el('m-tsim').textContent=snap.t.toFixed(1); el('m-q').textContent=String(snap.q); el('m-done').textContent=String(snap.done); el('m-wq').textContent=snap.E_Wq.toFixed(2); el('m-ws').textContent=snap.E_Ws.toFixed(2); }
+        requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    </script>
+  </body>
+  </html>

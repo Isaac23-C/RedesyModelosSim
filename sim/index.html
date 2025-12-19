@@ -1,0 +1,673 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Simulador de Cola M/M/S</title>
+    <link rel="stylesheet" href="../mms-simulator/styles.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="container">
+      <header>
+        <h1>Simulador de Cola M/M/S</h1>
+        <p class="subtitle">Simulación de Eventos Discretos con Tráfico por Ráfagas</p>
+      </header>
+
+      <div class="main-layout">
+        <aside class="control-panel">
+          <h2 class="section-title">Configuración</h2>
+          <form id="config-form">
+            <div class="form-group">
+              <label for="cfg-servers">Número de Servidores (S)</label>
+              <input type="number" id="cfg-servers" min="1" step="1" value="3" />
+              <p class="hint">Servidores homogéneos con tasas de servicio idénticas</p>
+            </div>
+
+            <div class="form-group">
+              <label for="cfg-bmin">Ráfaga Mínima (mensajes/segundo)</label>
+              <input type="number" id="cfg-bmin" min="0" step="1" value="0" />
+              <p class="hint">Mínimo de mensajes que llegan por segundo</p>
+            </div>
+
+            <div class="form-group">
+              <label for="cfg-bmax">Ráfaga Máxima (mensajes/segundo)</label>
+              <input type="number" id="cfg-bmax" min="0" step="1" value="6" />
+              <p class="hint">Máximo de mensajes que llegan por segundo</p>
+            </div>
+
+            <div class="form-group">
+              <label for="cfg-capmode">Configuración de Capacidad</label>
+              <select id="cfg-capmode">
+                <option value="tps" selected>Capacidad Total del Sistema</option>
+                <option value="mu">Tasa de Servicio por Servidor</option>
+              </select>
+            </div>
+
+            <div class="form-group" id="group-tps">
+              <label for="cfg-tps">Capacidad Total (TPS)</label>
+              <input type="number" id="cfg-tps" min="0.1" step="0.1" value="4" />
+              <p class="hint">Mensajes totales/seg, μ = TPS/S</p>
+            </div>
+
+            <div class="form-group" id="group-mu" style="opacity:.5;">
+              <label for="cfg-mu">Tasa de Servicio por Servidor (μ)</label>
+              <input type="number" id="cfg-mu" min="0.05" step="0.05" value="1.33" disabled />
+              <p class="hint">Mensajes por segundo por servidor</p>
+            </div>
+
+            <div class="inline-group">
+              <div class="form-group">
+                <label for="cfg-seed">Semilla Aleatoria</label>
+                <input type="number" id="cfg-seed" min="1" value="12345" />
+              </div>
+              <button id="btn-seed" type="button" class="btn-secondary">🎲</button>
+            </div>
+            <p class="hint">Para simulaciones reproducibles</p>
+
+            <div class="form-group">
+              <label for="cfg-simspeed">Velocidad de simulación (s/s real)</label>
+              <input type="number" id="cfg-simspeed" min="0.1" step="0.1" value="8" />
+            </div>
+
+            <div class="form-group">
+              <label for="cfg-fps">Límite de refresco visual (FPS)</label>
+              <input type="number" id="cfg-fps" min="5" step="1" value="30" />
+            </div>
+
+            <div class="form-group">
+              <label for="cfg-maxmins">Duración máxima simulación (minutos, 0 = 5 por defecto, máx. 10)</label>
+              <input type="number" id="cfg-maxmins" min="0" max="10" step="1" value="0" />
+            </div>
+
+            <div class="control-buttons">
+              <button type="button" id="btn-start" class="btn-primary btn-success">▶ Iniciar</button>
+              <button type="button" id="btn-pause" class="btn-secondary">⏸ Pausar</button>
+              <button type="button" id="btn-reset" class="btn-warning">🔄 Reiniciar</button>
+              <button type="button" id="exportBtn" class="btn-secondary" style="margin-top:10px">⬇️ Descargar CSV</button>
+            </div>
+          </form>
+        </aside>
+
+      <main class="simulation-area">
+        <div class="viz-card">
+          <div class="queue-label">Cola</div>
+          <div class="queue-bar" id="queue-bar">
+            <div class="queue-fill" id="queue-fill" style="width:0%"></div>
+          </div>
+          <div class="queue-stats">
+            <span>Visual (render): <span id="queue-vis">0</span></span>
+            <span>Real (motor): <span id="queue-real">0</span></span>
+          </div>
+          <div class="servers" id="servers"></div>
+        </div>
+      </main>
+      </div>
+
+      <section class="metrics-dashboard">
+        <h2 class="section-title">Métricas en Tiempo Real</h2>
+        <div class="metrics-grid">
+          <div class="metric-card"><div class="metric-label">Tiempo simulado (s)</div><div class="metric-value" id="m-tsim">0</div></div>
+          <div class="metric-card"><div class="metric-label">Mensajes acumulados</div><div class="metric-value" id="m-msgs">0</div></div>
+          <div class="metric-card"><div class="metric-label">Llegadas promedio λ (msg/s)</div><div class="metric-value" id="m-lambda">0</div></div>
+          <div class="metric-card"><div class="metric-label">Servicio por servidor μ (1/s)</div><div class="metric-value" id="m-mu">0</div></div>
+          <div class="metric-card"><div class="metric-label">Capacidad total S·μ (msg/s)</div><div class="metric-value" id="m-cap">0</div></div>
+          <div class="metric-card"><div class="metric-label">Estabilidad (λ vs S·μ)</div><div class="metric-value" id="m-stab">—</div></div>
+          <div class="metric-card"><div class="metric-label">Espera promedio en cola E[Wq] (s)</div><div class="metric-value" id="m-wq">0</div></div>
+          <div class="metric-card"><div class="metric-label">Tiempo promedio en sistema E[Ws] (s)</div><div class="metric-value" id="m-ws">0</div></div>
+        </div>
+        <div id="servers-metrics"></div>
+      </section>
+
+      <section class="panel formulas">
+        <h2>Fórmulas</h2>
+        <ul class="formulas-list">
+          <li>μ = TPS_total / S (si se define TPS_total)</li>
+          <li>ST_i = -ln(1 - u_i) / μ, u_i ~ U(0,1)</li>
+          <li>j* = argmin_j(F_j), S_i = max(A_i, F_{j*}), C_i = S_i + ST_i</li>
+          <li>Wq_i = S_i - A_i, Ws_i = C_i - A_i = Wq_i + ST_i</li>
+          <li>U_j = (∑ ST_j) / T_sim, Idle%_j = (∑ Idle_j) / T_sim</li>
+          <li>Estabilidad: λ_promedio &lt; S·μ</li>
+        </ul>
+      </section>
+    </div>
+    <script>
+      // Motor y renderer integrados para funcionar vía file:// sin módulos
+      function makePRNGFromSeed(seedStr) {
+        function xfnv1a(str) {
+          let h = 2166136261 >>> 0;
+          for (let i = 0; i < str.length; i++) {
+            h ^= str.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+          }
+          return function () {
+            h += h << 13; h ^= h >>> 7; h += h << 3; h ^= h >>> 17; h += h << 5;
+            return h >>> 0;
+          };
+        }
+        const mash = xfnv1a(String(seedStr));
+        const a = mash();
+        const b = mash();
+        const c = mash();
+        const d = mash();
+        function sfc32(a, b, c, d) {
+          return function () {
+            a >>>= 0; b >>>= 0; c >>>= 0; d >>>= 0;
+            let t = (a + b) | 0;
+            a = b ^ (b >>> 9);
+            b = (c + (c << 3)) | 0;
+            c = (c << 21) | (c >>> 11);
+            d = (d + 1) | 0;
+            t = (t + d) | 0;
+            c = (c + t) | 0;
+            return (t >>> 0) / 4294967296;
+          };
+        }
+        const rng = sfc32(a, b, c, d);
+        for (let i = 0; i < 15; i++) rng();
+        return rng;
+      }
+
+      function expSample(rng, mu) {
+        let u = rng();
+        if (u === 0) u = Number.MIN_VALUE;
+        if (u === 1) u = 1 - Number.EPSILON;
+        return -Math.log(1 - u) / mu;
+      }
+
+      const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+      class MMSEngine {
+        constructor(cfg) {
+          this._handlers = new Set();
+          this.reset(cfg);
+        }
+        reset(cfg) {
+          if (!cfg) cfg = this._cfg || {};
+          const servers = Math.max(1, (cfg.servers | 0) || 1);
+          const mode = cfg.capacityMode === 'mu' ? 'mu' : 'tps';
+          const TPS_total = Number(cfg.TPS_total ?? 0);
+          const muPerServer = Number(cfg.muPerServer ?? 0);
+          const simSpeed = Number(cfg.simSpeed ?? 8);
+          const maxRenderFps = Number(cfg.maxRenderFps ?? 30);
+          const arrival = cfg.arrival || { type: 'uniformInt', min: 0, max: 6 };
+          const seed = cfg.seed ?? '12345';
+
+          let mu;
+          if (mode === 'tps') {
+            mu = servers > 0 ? (TPS_total / servers) : TPS_total;
+          } else {
+            mu = muPerServer;
+          }
+          mu = Math.max(1e-6, mu || 1e-6);
+
+          this._cfg = { servers, capacityMode: mode, TPS_total, muPerServer: mu, arrival, seed, simSpeed, maxRenderFps };
+          this._rng = makePRNGFromSeed(seed);
+
+          this._running = false;
+          this._tSim = 0;
+          this._lastReal = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+          this._nextArrivalSec = 0;
+
+          this._F = new Array(servers).fill(0);
+          this._sumService = new Array(servers).fill(0);
+          this._sumIdle = new Array(servers).fill(0);
+
+          this._queueLen = 0;
+          this._inService = 0;
+          this._totalMessages = 0;
+          this._sumWq = 0;
+          this._sumWs = 0;
+          this._completed = 0;
+          this._msgId = 0;
+
+          this._evStart = [];
+          this._evDone = [];
+
+          if (this._tickHandle) clearInterval(this._tickHandle);
+        }
+        getConfig() { return { ...this._cfg, mu: this.mu(), capacity: this.capacity() }; }
+        mu() { return this._cfg.muPerServer; }
+        capacity() { return this._cfg.servers * this.mu(); }
+        get tSim() { return this._tSim; }
+        get running() { return this._running; }
+        start() {
+          if (this._running) return;
+          this._running = true;
+          this._lastReal = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+          this._tickHandle = setInterval(() => this._tick(), 16);
+        }
+        stop() {
+          this._running = false;
+          if (this._tickHandle) clearInterval(this._tickHandle);
+          this._tickHandle = null;
+        }
+        onEvent(handler) {
+          this._handlers.add(handler);
+          return () => this._handlers.delete(handler);
+        }
+        _emit(type, payload) {
+          const evt = { type, payload };
+          this._handlers.forEach(h => { try { h(evt); } catch {} });
+        }
+        _pushSorted(arr, ev) {
+          let i = arr.length - 1;
+          while (i >= 0 && arr[i].time > ev.time) i--;
+          arr.splice(i + 1, 0, ev);
+        }
+        _arrivalBatchAt(t) {
+          const { arrival } = this._cfg;
+          let N = 0;
+          if (arrival.type === 'uniformInt') {
+            const a = Math.floor(arrival.min ?? 0);
+            const b = Math.floor(arrival.max ?? 0);
+            const lo = Math.min(a, b);
+            const hi = Math.max(a, b);
+            const u = this._rng();
+            N = lo + Math.floor(u * (hi - lo + 1));
+          } else if (arrival.type === 'poisson') {
+            const lambda = Math.max(0, Number(arrival.lambda ?? 0));
+            let L = Math.exp(-lambda), k = 0, p = 1;
+            do { k++; p *= this._rng(); } while (p > L);
+            N = k - 1;
+          } else {
+            N = 0;
+          }
+          if (N <= 0) return 0;
+          for (let k = 0; k < N; k++) {
+            let jStar = 0;
+            let Fmin = this._F[0];
+            for (let j = 1; j < this._cfg.servers; j++) {
+              if (this._F[j] < Fmin) { Fmin = this._F[j]; jStar = j; }
+            }
+            const Fprev = this._F[jStar];
+            const Si = Math.max(t, Fprev);
+            const STi = expSample(this._rng, this.mu());
+            const Ci = Si + STi;
+            const Wqi = Si - t;
+            const Wsi = Ci - t;
+            const Idle_i = Math.max(0, Si - Fprev);
+
+            this._F[jStar] = Ci;
+
+            this._sumService[jStar] += STi;
+            this._sumIdle[jStar] += Idle_i;
+            this._sumWq += Wqi;
+            this._sumWs += Wsi;
+            const id = ++this._msgId;
+            this._pushSorted(this._evStart, { time: Si, server: jStar, st: STi, id });
+            this._pushSorted(this._evDone, { time: Ci, server: jStar, id });
+          }
+          this._queueLen += N;
+          this._totalMessages += N;
+          this._emit('arrivalsBatch', { t, count: N });
+          return N;
+        }
+        _drainEventsUpTo(tNew) {
+          while (this._evStart.length && this._evStart[0].time <= tNew) {
+            const ev = this._evStart.shift();
+            this._queueLen = Math.max(0, this._queueLen - 1);
+            this._inService += 1;
+            const now = ev.time;
+            this._emit('serviceStart', { t: now, server: ev.server, st: ev.st, id: ev.id });
+          }
+          while (this._evDone.length && this._evDone[0].time <= tNew) {
+            const ev = this._evDone.shift();
+            this._inService = Math.max(0, this._inService - 1);
+            const now = ev.time;
+            this._completed += 1;
+            this._emit('serviceComplete', { t: now, server: ev.server, id: ev.id });
+          }
+        }
+        _tick() {
+          if (!this._running) return;
+          const nowReal = (typeof performance !== 'undefined' ? performance.now() : Date.now());
+          const dtReal = Math.max(0, (nowReal - this._lastReal) / 1000);
+          this._lastReal = nowReal;
+          const tNew = this._tSim + dtReal * this._cfg.simSpeed;
+          while (this._nextArrivalSec <= Math.floor(tNew + 1e-9)) {
+            this._arrivalBatchAt(this._nextArrivalSec);
+            this._nextArrivalSec += 1;
+          }
+          this._drainEventsUpTo(tNew + 1e-12);
+          this._tSim = tNew;
+        }
+        getSnapshot() {
+          const T = Math.max(this._tSim, 1e-9);
+          const servers = this._cfg.servers;
+          const mu = this.mu();
+          const cap = servers * mu;
+          return {
+            tSim: this._tSim,
+            servers,
+            mu,
+            capacity: cap,
+            totalMessages: this._totalMessages,
+            lambdaAvg: this._totalMessages / T,
+            queueLen: this._queueLen,
+            inService: this._inService,
+            sumWq: this._sumWq,
+            sumWs: this._sumWs,
+            serverUtil: this._sumService.map(x => x / T),
+            serverIdlePct: this._sumIdle.map(x => x / T),
+          };
+        }
+      }
+
+      class Renderer {
+        constructor({ engine, maxFps = 30 }) {
+          this.engine = engine;
+          this.maxFps = Math.max(5, maxFps | 0);
+          this.pending = [];
+          this._visualQueue = 0;
+          this._serverTaskById = new Map();
+          this._activeTaskByServer = new Map();
+          this._lastFrame = 0;
+          this._running = true;
+          this._unsub = this.engine.onEvent((ev) => this._enqueue(ev));
+          this._serversRoot = document.getElementById('servers');
+          this._serverSlots = Array.from(this._serversRoot.querySelectorAll('.server-slot'));
+          this._raf = requestAnimationFrame((ts) => this._loop(ts));
+        }
+        destroy() {
+          this._running = false;
+          if (this._unsub) this._unsub();
+          if (this._raf) cancelAnimationFrame(this._raf);
+          this._serverTaskById.forEach(({ el, timer }) => { if (timer) clearTimeout(timer); if (el?.parentNode) el.parentNode.innerHTML=''; });
+          this._serverTaskById.clear();
+          this._activeTaskByServer.clear();
+        }
+        getVisualQueue() { return this._visualQueue | 0; }
+        _enqueue(ev) { this.pending.push(ev); }
+        _loop(ts) {
+          if (!this._running) return;
+          const minDt = 1000 / this.maxFps;
+          if (this._lastFrame === 0 || (ts - this._lastFrame) >= minDt) {
+            this._lastFrame = ts;
+            this._drain();
+          }
+          this._raf = requestAnimationFrame((t) => this._loop(t));
+        }
+        _drain() {
+          const budget = 20;
+          let processed = 0;
+          while (this.pending.length && processed < budget) {
+            const ev = this.pending.shift();
+            processed++;
+            if (ev.type === 'arrivalsBatch') {
+              this._visualQueue += ev.payload.count;
+              this._visualQueue = Math.max(0, this._visualQueue);
+              const qb = document.getElementById('queue-bar');
+              if (qb) {
+                qb.classList.remove('pulse');
+                qb.offsetWidth;
+                qb.classList.add('pulse');
+              }
+            } else if (ev.type === 'serviceStart') {
+              const realQ = this.engine.getSnapshot().queueLen;
+              this._visualQueue = Math.max(0, Math.min(this._visualQueue - 1, realQ));
+              this._startTask(ev.payload);
+            } else if (ev.type === 'serviceComplete') {
+              this._completeTask(ev.payload);
+            }
+          }
+        }
+        _startTask({ t, server, st, id }) {
+          const slot = this._serverSlots[server];
+          if (!slot) return;
+          const prevId = this._activeTaskByServer.get(server);
+          if (prevId != null) {
+            const prev = this._serverTaskById.get(prevId);
+            if (prev) {
+              if (prev.timer) clearTimeout(prev.timer);
+              if (prev.el?.parentNode) prev.el.parentNode.innerHTML='';
+              this._serverTaskById.delete(prevId);
+            }
+          }
+          slot.setAttribute('data-busy', '1');
+          const task = document.createElement('div');
+          task.className = 'task';
+          const prog = document.createElement('div');
+          prog.className = 'progress';
+          task.appendChild(prog);
+          slot.innerHTML = '';
+          slot.appendChild(task);
+          const simSpeed = this.engine.getConfig().simSpeed;
+          const target = clamp(st / simSpeed, 0.3, 4.0);
+          prog.style.transition = `width ${target}s linear`;
+          prog.style.width = '100%';
+          requestAnimationFrame(() => { prog.style.width = '0%'; });
+          const timer = setTimeout(() => {
+            if (slot.getAttribute('data-busy') === '1' && this._activeTaskByServer.get(server) === id) {
+              slot.setAttribute('data-busy', '0');
+              slot.classList.add('flash');
+              setTimeout(() => slot.classList.remove('flash'), 250);
+              slot.innerHTML = '';
+            }
+            this._serverTaskById.delete(id);
+          }, Math.max(10, target * 1000));
+          this._serverTaskById.set(id, { server, el: task, timer });
+          this._activeTaskByServer.set(server, id);
+        }
+        _completeTask({ server, id }) {
+          const slot = this._serverSlots[server];
+          const rec = this._serverTaskById.get(id);
+          if (!slot) return;
+          if (this._activeTaskByServer.get(server) === id) {
+            slot.setAttribute('data-busy', '0');
+            slot.classList.add('flash');
+            setTimeout(() => slot?.classList?.remove('flash'), 250);
+            slot.innerHTML = '';
+            this._activeTaskByServer.delete(server);
+          }
+          if (rec) {
+            if (rec.timer) clearTimeout(rec.timer);
+            this._serverTaskById.delete(id);
+          }
+        }
+      }
+
+      const form = document.getElementById('config-form');
+      const serversEl = document.getElementById('servers');
+
+      const el = (id) => document.getElementById(id);
+      const capmodeSelect = document.getElementById('cfg-capmode');
+
+      const updateCapRows = () => {
+        const mode = capmodeSelect.value;
+        const gTPS = document.getElementById('group-tps');
+        const gMU = document.getElementById('group-mu');
+        const muInput = document.getElementById('cfg-mu');
+        const tpsInput = document.getElementById('cfg-tps');
+        if (mode === 'tps') {
+          gTPS.style.opacity = '1';
+          gMU.style.opacity = '.5';
+          muInput.disabled = true;
+          tpsInput.disabled = false;
+        } else {
+          gTPS.style.opacity = '.5';
+          gMU.style.opacity = '1';
+          muInput.disabled = false;
+          tpsInput.disabled = true;
+        }
+      };
+      capmodeSelect.addEventListener('change', updateCapRows);
+      updateCapRows();
+
+      let engine = null;
+      let renderer = null;
+
+      function readConfig() {
+        const S = parseInt(el('cfg-servers').value || '1', 10);
+        const capMode = capmodeSelect.value;
+        const TPS_total = parseFloat(el('cfg-tps').value || '0');
+        const mu = parseFloat(el('cfg-mu').value || '0');
+        const bmin = parseInt(el('cfg-bmin').value || '0', 10);
+        const bmax = parseInt(el('cfg-bmax').value || '0', 10);
+        const seed = el('cfg-seed').value || '12345';
+        const simspeed = parseFloat(el('cfg-simspeed').value || '4');
+        const fps = parseInt(el('cfg-fps').value || '30', 10);
+        const maxminsRaw = parseInt(el('cfg-maxmins').value || '0', 10);
+        const maxMinutes = Math.max(0, Math.min(10, isNaN(maxminsRaw) ? 0 : maxminsRaw));
+        return {
+          servers: S,
+          capacityMode: capMode,
+          TPS_total: TPS_total,
+          muPerServer: mu,
+          arrival: { type: 'uniformInt', min: bmin, max: bmax },
+          seed,
+          simSpeed: simspeed,
+          maxRenderFps: fps,
+          maxMinutes,
+        };
+      }
+
+      function rebuildServersUI(S) {
+        serversEl.innerHTML = '';
+        for (let j = 0; j < S; j++) {
+          const cell = document.createElement('div');
+          cell.className = 'server';
+          cell.innerHTML = `<div class="server-title">Servidor ${j+1}</div>
+                            <div class="server-slot" data-busy="0"></div>`;
+          serversEl.appendChild(cell);
+        }
+        // Auto-ajuste de altura del contenedor de simulación para evitar grandes vacíos
+        const simArea = document.querySelector('.simulation-area .viz-card');
+        if (simArea) {
+          const base = 120; // cabecera + barra de cola
+          const rowH = 46;  // altura aprox. por servidor
+          simArea.style.minHeight = Math.min(window.innerHeight * 0.6, base + S * rowH) + 'px';
+        }
+      }
+
+      function rebuildServerMetrics(S) {
+        const wrap = document.getElementById('servers-metrics');
+        wrap.innerHTML = '';
+        const list = document.createElement('div');
+        list.className = 'servers-metrics-list';
+        for (let j = 0; j < S; j++) {
+          const row = document.createElement('div');
+          row.className = 'server-metrics-row';
+          row.innerHTML = `<label>Servidor ${j+1}</label>
+                           <span>Utilización: <span id="sm-u-${j}">0</span></span>
+                           <span>Ocio: <span id="sm-idle-${j}">0</span></span>`;
+          list.appendChild(row);
+        }
+        wrap.appendChild(list);
+      }
+
+      // CSV export helpers
+      function exportCsv(rows, filename) {
+        const csv = rows.map(r => r.map(x => String(x)).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 0);
+      }
+
+      function applySnapshot(s) {
+        el('m-tsim').textContent = s.tSim.toFixed(1);
+        el('m-msgs').textContent = s.totalMessages.toString();
+        el('m-lambda').textContent = s.lambdaAvg.toFixed(3);
+        el('m-mu').textContent = s.mu.toFixed(3);
+        el('m-cap').textContent = s.capacity.toFixed(3);
+        el('m-wq').textContent = (s.totalMessages>0? (s.sumWq/s.totalMessages):0).toFixed(3);
+        el('m-ws').textContent = (s.totalMessages>0? (s.sumWs/s.totalMessages):0).toFixed(3);
+        const isOk = s.lambdaAvg < s.capacity;
+        el('m-stab').textContent = isOk ? 'Estable' : 'Inestable';
+        el('m-stab').className = 'metric-value ' + (isOk ? 'ok' : 'warn');
+        el('queue-real').textContent = s.queueLen.toString();
+        const vis = renderer?.getVisualQueue() ?? 0;
+        el('queue-vis').textContent = vis.toString();
+        const pct = Math.max(0, Math.min(100, (vis/Math.max(10, s.capacity*4))*100));
+        document.getElementById('queue-fill').style.width = pct + '%';
+
+        for (let j=0; j<s.servers; j++) {
+          const u = s.serverUtil[j] || 0;
+          const idle = s.serverIdlePct[j] || 0;
+          const uEl = document.getElementById(`sm-u-${j}`);
+          const iEl = document.getElementById(`sm-idle-${j}`);
+          if (uEl) uEl.textContent = (u*100).toFixed(1)+'%';
+          if (iEl) iEl.textContent = (idle*100).toFixed(1)+'%';
+        }
+      }
+
+      function startSimulation() {
+        const cfg = readConfig();
+        if (engine) engine.stop();
+        engine = new MMSEngine(cfg);
+        rebuildServersUI(cfg.servers);
+        rebuildServerMetrics(cfg.servers);
+        if (renderer) renderer.destroy();
+        renderer = new Renderer({ engine, maxFps: cfg.maxRenderFps });
+        engine.start();
+
+        // Auto-detención configurable: 0 -> 5 min (default), máx 10 min
+        const minutes = cfg.maxMinutes === 0 ? 5 : cfg.maxMinutes;
+        const clamped = Math.max(0.1, Math.min(10, minutes));
+        if (window.__autoStopTimer) clearTimeout(window.__autoStopTimer);
+        window.__autoStopTimer = setTimeout(() => {
+          engine?.stop();
+        }, clamped * 60 * 1000);
+
+        // Desplazar la vista a la zona de simulación
+        const simCard = document.querySelector('.simulation-area .viz-card') || document.querySelector('.simulation-area');
+        if (simCard && simCard.scrollIntoView) {
+          simCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+
+      el('btn-start').addEventListener('click', startSimulation);
+      el('btn-pause').addEventListener('click', () => engine?.stop());
+      el('btn-reset').addEventListener('click', () => {
+        // Reset with same seed produces identical comportamiento
+        if (!engine) return startSimulation();
+        const cfg = readConfig();
+        engine.reset(cfg);
+        rebuildServersUI(cfg.servers);
+        rebuildServerMetrics(cfg.servers);
+        if (renderer) renderer.destroy();
+        renderer = new Renderer({ engine, maxFps: cfg.maxRenderFps });
+        engine.start();
+      });
+
+      // Random seed button
+      const seedBtn = document.getElementById('btn-seed');
+      if (seedBtn) seedBtn.addEventListener('click', () => {
+        el('cfg-seed').value = String(Math.floor(Math.random() * 1000000));
+      });
+
+      // Periodic metrics refresh
+      setInterval(() => {
+        if (!engine) return;
+        applySnapshot(engine.getSnapshot());
+      }, 250);
+
+      // Export CSV (Excel-friendly)
+      // Captura un snapshot en el momento de exportar: métricas generales + por servidor
+      const exportBtn = document.getElementById('exportBtn') || document.createElement('button');
+      if (!exportBtn.id) { exportBtn.id = 'exportBtn'; }
+      exportBtn.addEventListener?.('click', () => {
+        if (!engine) return;
+        const s = engine.getSnapshot();
+        const rows = [];
+        rows.push(['TiempoSim_s','Mensajes','Lambda','Mu','Capacidad','E_Wq','E_Ws','Estable']);
+        rows.push([
+          s.tSim.toFixed(3), s.totalMessages, s.lambdaAvg.toFixed(6), s.mu.toFixed(6), s.capacity.toFixed(6),
+          (s.totalMessages>0? (s.sumWq/s.totalMessages):0).toFixed(6), (s.totalMessages>0? (s.sumWs/s.totalMessages):0).toFixed(6),
+          s.lambdaAvg < s.capacity ? 'SI' : 'NO'
+        ]);
+        rows.push([]);
+        rows.push(['Servidor','Utilizacion','Ocio']);
+        for (let j=0;j<s.servers;j++) {
+          rows.push([ j+1, (s.serverUtil[j]*100).toFixed(2)+'%', (s.serverIdlePct[j]*100).toFixed(2)+'%' ]);
+        }
+        exportCsv(rows, 'mms_metrics.csv');
+      });
+    </script>
+  </body>
+  </html>

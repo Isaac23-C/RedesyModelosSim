@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Redes y Modelos de Simulación — Proyectos</title>
+    <link rel="stylesheet" href="portal.css" />
+  </head>
+  <body>
+    <header class="hdr">
+      <div class="wrap">
+        <h1>Redes y Modelos de Simulación</h1>
+        <p class="sub">Caballero Barcenas Isaac Baruch</p>
+      </div>
+    </header>
+
+    <main class="page wrap">
+      <section class="intro card">
+        <h2>Elige una simulación</h2>
+        <p>Haz clic en una tarjeta para abrir la simulación en una nueva pestaña.</p>
+      </section>
+
+      <section class="grid">
+        <a class="tile" href="sim/index.html" target="_blank" rel="noopener">
+          <div class="tile-body">
+            <h3>M/M/S — Tráfico por Ráfagas</h3>
+            <p>Motor de eventos discretos con llegadas por ráfagas por segundo simulado, servicio exponencial y render desacoplado.</p>
+            <ul>
+              <li>Configura S o TPS_total/μ</li>
+              <li>Advertencia de estabilidad λ vs S·μ</li>
+              <li>Métricas y exportación CSV</li>
+            </ul>
+          </div>
+          <div class="goto">Abrir ▶</div>
+        </a>
+
+        <a class="tile" href="resto-js/index.html" target="_blank" rel="noopener">
+          <div class="tile-body">
+            <h3>Restaurante — 3 Cajeras</h3>
+            <p>Fila única con clientes animados, inicio casi instantáneo al liberar caja, tiempos en minutos simulados.</p>
+            <ul>
+              <li>Servicio fijo configurable</li>
+              <li>Número de cajeras S configurable</li>
+              <li>Semilla RNG y escala de tiempo</li>
+            </ul>
+          </div>
+          <div class="goto">Abrir ▶</div>
+        </a>
+      </section>
+    </main>
+
+    <footer class="wrap foot">
+      <div>© Proyecto académico — Redes y Modelos de Simulación</div>
+    </footer>
+  </body>
+  </html>
+

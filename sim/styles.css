@@ -1,0 +1,53 @@
+@import url('../mms-simulator/styles.css');
+
+/* Estilos específicos para este simulador (usa tokens del diseño mms-simulator) */
+
+/* Estructura equivalente */
+.layout, .viz, .metrics, .formulas { display: contents; }
+
+/* Forzamos layout en una sola columna: Config arriba, Simulación debajo */
+.main-layout { grid-template-columns: 1fr; }
+
+/* La zona de simulación no debe añadir padding/bordes extra */
+.simulation-area { background: transparent; border: none; box-shadow: none; padding: 0; }
+
+/* Panel de visualización y tarjetas */
+.viz-card{
+  background: var(--bg-secondary);
+  border-radius: 20px;
+  padding: 20px 20px 16px;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 10px 40px var(--shadow-color);
+  margin-top: 16px;
+}
+
+/* Cola */
+.queue-label{ font-size: .9em; color: var(--text-secondary); margin-bottom:8px; text-transform: uppercase; letter-spacing:.5px; }
+.queue-bar{ height:18px; background: var(--bg-tertiary); border-radius: 9px; overflow:hidden; border:1px solid var(--border-color); position:relative; }
+.queue-bar.pulse{ box-shadow: 0 0 0 2px rgba(0,212,255,0.15) inset; }
+.queue-fill{ position:absolute; left:0; top:0; bottom:0; width:0%; background:linear-gradient(90deg, var(--accent-cyan), var(--accent-blue)); transition: width .2s ease-out; }
+.queue-stats{ display:flex; gap:12px; margin-top:8px; color:var(--text-secondary); font-size:.9em; }
+
+/* Servidores */
+.servers{ display:grid; grid-template-columns: 1fr; gap:10px; margin-top:12px; }
+.server{ background: var(--bg-primary); border:1px solid var(--border-color); border-radius:12px; padding:10px; display:grid; grid-template-columns: 130px 1fr; align-items:center; column-gap:12px; }
+.server-title{ font-size:.9em; color:var(--text-secondary); margin:0; }
+.server-slot{ position:relative; height:30px; background: var(--bg-tertiary); border:1px dashed var(--border-color); border-radius:8px; overflow:hidden; }
+.server-slot[data-busy="1"]{ border-style:solid; }
+.server-slot.flash{ animation: flash .25s ease-in-out; }
+@keyframes flash{ from{ box-shadow:0 0 0 0 rgba(0,212,255,.25);} to{ box-shadow:0 0 0 10px rgba(0,212,255,0);} }
+.task{ position:absolute; inset:2px; background:rgba(136,68,255,0.12); border:1px solid rgba(136,68,255,0.45); border-radius:7px; overflow:hidden; }
+.task .progress{ position:absolute; right:0; top:0; bottom:0; width:100%; background:linear-gradient(90deg, rgba(136,68,255,.45), rgba(136,68,255,.05)); }
+
+/* Métricas principales como tarjetas */
+.metrics-dashboard .metric-value.ok{ color: var(--accent-green); }
+.metrics-dashboard .metric-value.warn{ color: #ff6b6b; }
+
+/* Detalle por servidor usando diseño del dashboard */
+.servers-metrics-list{ display:grid; grid-template-columns: repeat(auto-fill, minmax(280px,1fr)); gap:12px; margin-top:10px; }
+.server-metrics-row{ background: var(--bg-tertiary); border:1px solid var(--border-color); border-radius:12px; padding:10px 12px; display:grid; grid-template-columns:auto 1fr 1fr; align-items:center; gap:12px; }
+.server-metrics-row label{ color: var(--text-secondary); }
+.server-metrics-row span{ justify-self:end; font-variant-numeric: tabular-nums; white-space:nowrap; }
+
+/* Fórmulas */
+.formulas-list{ margin:6px 0 0 18px; color: var(--text-secondary); font-size:.95em; }

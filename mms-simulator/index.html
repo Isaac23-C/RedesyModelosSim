@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Simulador de Cola M/M/S - Tráfico SMS</title>
+    <meta name="description"
+        content="Simulación interactiva de cola M/M/S para tráfico SMS con animación en tiempo real y métricas de desempeño">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div class="container">
+        <!-- Header -->
+        <header>
+            <h1>Simulador de Cola M/M/S</h1>
+            <p class="subtitle">Simulación de Eventos Discretos para Tráfico SMS con Animación en Tiempo Real</p>
+        </header>
+
+        <!-- Main Layout -->
+        <div class="main-layout">
+            <!-- Control Panel -->
+            <aside class="control-panel">
+                <h2 class="section-title">Configuración</h2>
+
+                <div class="form-group">
+                    <label for="numServers">Número de Servidores (S)</label>
+                    <input type="number" id="numServers" min="1" max="20" value="3" step="1">
+                    <p class="hint">Servidores homogéneos con tasas de servicio idénticas</p>
+                </div>
+
+
+                <div class="form-group">
+                    <label for="burstMin">Ráfaga Mínima (mensajes/segundo)</label>
+                    <input type="number" id="burstMin" min="1" max="500" value="5" step="1">
+                    <p class="hint">Mínimo de mensajes que llegan por segundo</p>
+                </div>
+
+                <div class="form-group">
+                    <label for="burstMax">Ráfaga Máxima (mensajes/segundo)</label>
+                    <input type="number" id="burstMax" min="1" max="500" value="50" step="1">
+                    <p class="hint">Máximo de mensajes que llegan por segundo</p>
+                </div>
+
+                <div class="form-group">
+                    <label for="capacityMode">Configuración de Capacidad</label>
+                    <select id="capacityMode">
+                        <option value="total">Capacidad Total del Sistema</option>
+                        <option value="perServer">Tasa de Servicio por Servidor</option>
+                    </select>
+                </div>
+
+                <div class="form-group" id="totalCapacityGroup">
+                    <label for="totalCapacity">Capacidad Total (TPS)</label>
+                    <input type="number" id="totalCapacity" min="0.1" step="0.1" value="9">
+                    <p class="hint">Mensajes totales/seg, μ = TPS/S</p>
+                </div>
+
+                <div class="form-group" id="serviceRateGroup" style="opacity: 0.5;">
+                    <label for="serviceRatePerServer">Tasa de Servicio por Servidor (μ)</label>
+                    <input type="number" id="serviceRatePerServer" min="0.1" step="0.1" value="3" disabled>
+                    <p class="hint">Mensajes por segundo por servidor</p>
+                </div>
+
+                <div class="inline-group">
+                    <div class="form-group">
+                        <label for="seed">Semilla Aleatoria</label>
+                        <input type="number" id="seed" min="1" value="12345">
+                    </div>
+                    <button id="randomSeedBtn" class="btn-secondary">🎲</button>
+                </div>
+                <p class="hint">Para simulaciones reproducibles</p>
+                <p class="hint" style="color: #00ff88; font-weight: 600;">⏱️ Auto-detención: 5 minutos</p>
+
+                <div class="control-buttons">
+                    <button id="startBtn" class="btn-primary btn-success">▶ Iniciar Simulación</button>
+                    <button id="pauseBtn" class="btn-secondary" disabled>⏸ Pausar</button>
+                    <button id="resetBtn" class="btn-warning" disabled>🔄 Reiniciar</button>
+                    <button id="exportBtn" class="btn-secondary" style="margin-top: 10px;" disabled>⬇️ Descargar
+                        CSV</button>
+                </div>
+            </aside>
+
+            <!-- Simulation Area -->
+            <main class="simulation-area">
+                <canvas id="simulationCanvas"></canvas>
+            </main>
+        </div>
+
+        <!-- Metrics Dashboard -->
+        <section class="metrics-dashboard">
+            <h2 class="section-title">Métricas en Tiempo Real</h2>
+
+            <div class="metrics-section">
+                <h3>Resumen</h3>
+                <div class="metrics-grid">
+                    <div class="metric-card">
+                        <div class="metric-label">Total de Mensajes</div>
+                        <div class="metric-value" id="totalMessages">-</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-label">Tiempo Simulado</div>
+                        <div class="metric-value" id="simTime">-</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-label">Throughput</div>
+                        <div class="metric-value" id="throughput">-<span class="metric-unit">TPS</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="metrics-section">
+                <h3>Estadísticas de Cola</h3>
+                <div class="metrics-grid">
+                    <div class="metric-card">
+                        <div class="metric-label">Cola Actual</div>
+                        <div class="metric-value" id="currentQueue">-</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-label">Cola Máxima</div>
+                        <div class="metric-value" id="maxQueue">-</div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="metrics-section">
+                <h3>Detalles de Servidores</h3>
+                <div class="server-details" id="serverDetails">
+                    <!-- Los detalles de servidores se poblarán por JavaScript -->
+                </div>
+            </div>
+        </section>
+
+        <!-- Documentation -->
+        <section class="documentation">
+            <h2>📚 Understanding M/M/S Queue Systems</h2>
+
+            <h3>What is M/M/S?</h3>
+            <p>
+                M/M/S is a queuing model characterized by:
+            </p>
+            <ul>
+                <li><strong>M (Markovian arrivals):</strong> Messages arrive according to a Poisson process with rate λ
+                </li>
+                <li><strong>M (Markovian service):</strong> Service times follow exponential distribution with rate μ
+                </li>
+                <li><strong>S:</strong> Number of identical, homogeneous servers working in parallel</li>
+            </ul>
+
+            <div class="alert alert-info">
+                <strong>💡 Why Exponential Distribution?</strong> The exponential distribution has the "memoryless
+                property" - the probability of an event occurring in the next interval is independent of how much time
+                has already elapsed. This accurately models many real-world arrival and service processes.
+            </div>
+
+            <h3>Random Number Generation</h3>
+            <p>
+                This simulator uses the <strong>Inverse Transform Method</strong> to generate exponentially distributed
+                random variables:
+            </p>
+            <div class="formula">
+                For arrivals: Δt = -ln(1 - u) / λ<br>
+                For service: ST = -ln(1 - v) / μ<br>
+                where u, v ~ Uniform(0,1)
+            </div>
+            <p>
+                The random seed ensures <strong>complete reproducibility</strong> - running the same simulation with the
+                same seed will produce identical results.
+            </p>
+
+            <h3>Server Assignment Logic</h3>
+            <p>
+                This simulator replicates Excel MMS logic exactly:
+            </p>
+            <ul>
+                <li>Each server j maintains its finish time F[j]</li>
+                <li>For each arriving message, select server j* with minimum F[j]</li>
+                <li>Service starts at S = max(arrival time, F[j*])</li>
+                <li>Service ends at C = S + service time</li>
+                <li>Update F[j*] = C</li>
+            </ul>
+
+            <h3>Key Metrics Explained</h3>
+
+            <p><strong>Wq (Queue Waiting Time):</strong></p>
+            <p>Time a message spends waiting in queue before service begins. Lower is better.</p>
+            <div class="formula">Wq = Service Start Time - Arrival Time</div>
+
+            <p><strong>Ws (System Time):</strong></p>
+            <p>Total time from arrival to completion (includes waiting + service).</p>
+            <div class="formula">Ws = Completion Time - Arrival Time = Wq + Service Time</div>
+
+            <p><strong>Utilization:</strong></p>
+            <p>Fraction of time a server is busy processing messages.</p>
+            <div class="formula">Utilization = (Total Service Time) / (Total Simulation Time)</div>
+
+            <p><strong>Idle Percentage:</strong></p>
+            <p>Fraction of time a server is idle (waiting for messages).</p>
+            <div class="formula">Idle % = (Total Idle Time) / (Total Simulation Time)</div>
+
+            <div class="alert alert-warning">
+                <strong>⚠️ System Stability:</strong> For a stable system, the arrival rate must be less than total
+                service capacity: λ < S·μ. When λ ≥ S·μ (utilization ρ ≥ 1), the queue grows indefinitely! </div>
+
+                    <p><strong>Percentiles (p50, p95, p99):</strong></p>
+                    <p>
+                        Percentiles show the distribution of latencies:
+                    </p>
+                    <ul>
+                        <li><strong>p50 (median):</strong> 50% of messages have latency below this value</li>
+                        <li><strong>p95:</strong> 95% of messages have latency below this value (tail latency)</li>
+                        <li><strong>p99:</strong> 99% of messages have latency below this value (worst-case scenarios)
+                        </li>
+                    </ul>
+
+                    <h3>Animation Time Scaling</h3>
+                    <p>
+                        The simulation runs at <strong>discrete event speed</strong> (fast), while animation plays at
+                        <strong>12× scaled time</strong>:
+                    </p>
+                    <div class="formula">
+                        1 second real time = 12 seconds simulated time<br>
+                        5 seconds real time = 1 minute simulated time
+                    </div>
+
+                    <h3>Using the Simulator</h3>
+                    <ol>
+                        <li><strong>Configure parameters:</strong> Set number of servers, arrival rate, and service
+                            capacity</li>
+                        <li><strong>Set random seed:</strong> Use the same seed for reproducible results, or randomize
+                            for variability</li>
+                        <li><strong>Start simulation:</strong> Watch the real-time animation of messages flowing through
+                            the system</li>
+                        <li><strong>Analyze metrics:</strong> Review waiting times, utilization, and queue statistics
+                        </li>
+                        <li><strong>Run multiple simulations:</strong> Execute multiple runs with different seeds to
+                            understand statistical variability</li>
+                    </ol>
+
+                    <div class="alert alert-success">
+                        <strong>✅ Tip:</strong> For commercial planning, run multiple simulations with different seeds
+                        and analyze the average and variance of key metrics (Wq, utilization). This provides confidence
+                        intervals for expected performance.
+                    </div>
+
+                    <h3>System Load (ρ)</h3>
+                    <p>
+                        The system load or traffic intensity is defined as:
+                    </p>
+                    <div class="formula">
+                        ρ = λ / (S · μ)
+                    </div>
+                    <ul>
+                        <li><strong>ρ < 0.7:</strong> Low load, minimal waiting, low utilization</li>
+                        <li><strong>0.7 ≤ ρ < 0.9:</strong> Moderate load, some waiting, good utilization</li>
+                        <li><strong>0.9 ≤ ρ < 1:</strong> High load, significant waiting, high utilization</li>
+                        <li><strong>ρ ≥ 1:</strong> Overload, queue grows indefinitely (unstable)</li>
+                    </ul>
+        </section>
+    </div>
+
+    <!-- Scripts -->
+    <script src="simulation-engine.js"></script>
+    <script src="animation-layer.js"></script>
+    <script src="app.js"></script>
+</body>
+
+</html>
